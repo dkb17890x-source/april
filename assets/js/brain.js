@@ -1,5 +1,9 @@
 /* Model client. Works with any OpenAI-compatible /chat/completions endpoint,
-   including streaming. The key never leaves this device except to that URL. */
+   including streaming. The key never leaves this device except to that URL.
+
+   If the provider rejects the configured model (a retired name, a typo, a
+   model your key cannot use), April walks the provider's fallback list and
+   reports which model it actually used. */
 
 export const PROVIDERS = {
   gemini: {
@@ -7,6 +11,7 @@ export const PROVIDERS = {
     base: 'https://generativelanguage.googleapis.com/v1beta/openai',
     model: 'gemini-3.8-flash',
     keyPlaceholder: 'AIza…',
+    models: ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash'],
     noteHtml: 'Get a Gemini key in <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>, then paste it below. gemini-3.8-flash is the fast default; gemini-3.5-flash-lite is cheaper.'
   },
   openai: {
@@ -14,6 +19,7 @@ export const PROVIDERS = {
     base: 'https://api.openai.com/v1',
     model: 'gpt-4o-mini',
     keyPlaceholder: 'sk-…',
+    models: ['gpt-4o-mini', 'gpt-4.1-mini', 'gpt-4o'],
     noteHtml: 'A key from <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">platform.openai.com</a>.'
   },
   custom: {
@@ -21,6 +27,7 @@ export const PROVIDERS = {
     base: '',
     model: '',
     keyPlaceholder: 'your key',
+    models: [],
     noteHtml: 'Any service that speaks the OpenAI chat completions format.'
   }
 };
@@ -35,6 +42,15 @@ export function providerForBase(base) {
   if (/generativelanguage\.googleapis\.com/.test(normalized)) return 'gemini';
   if (/^https?:\/\/api\.openai\.com/.test(normalized)) return 'openai';
   return 'custom';
+}
+
+/** The model to try first, then the provider's known-good fallbacks. */
+export function modelCandidates(settings) {
+  const provider = providerForBase(settings?.apiBase);
+  const preset = PROVIDERS[provider] || PROVIDERS.custom;
+  const primary = String(settings?.apiModel || '').trim() || preset.model || DEFAULT_MODEL;
+  const list = [primary, ...(preset.models || [])];
+  return [...new Set(list.filter(Boolean))];
 }
 
 export function buildSystemPrompt(settings, facts) {
@@ -91,11 +107,20 @@ function describeFailure(status, body) {
   const suffix = detail ? ` — ${detail}` : '';
 
   if (status === 401 || status === 403) return new ApiError(`That API key was rejected${suffix}`, { status, detail });
-  if (status === 404) return new ApiError(`Endpoint or model not found${suffix}`, { status, detail });
+  if (status === 404) return new ApiError(`That model or endpoint was not found${suffix}`, { status, detail });
   if (status === 429) return new ApiError(`Rate limited by the provider${suffix}`, { status, detail });
   if (status >= 500) return new ApiError(`The provider had a problem (${status})${suffix}`, { status, detail });
   if (status === 0) return new ApiError(detail || 'Could not reach the endpoint', { status, detail });
   return new ApiError(`Request failed (${status})${suffix}`, { status, detail });
+}
+
+/** True when the provider is complaining about the model name, not the key. */
+export function isModelRejection(error) {
+  if (!error || error.name !== 'ApiError') return false;
+  const text = `${error.message || ''} ${error.detail || ''}`;
+  if (error.status === 404) return true;
+  if (error.status === 400 && /model/i.test(text)) return true;
+  return false;
 }
 
 function endpoint(settings) {
@@ -105,7 +130,7 @@ function endpoint(settings) {
 function headers(settings) {
   return {
     'Content-Type': 'application/json',
-    Authorization: `Bearer ${settings.apiKey.trim()}`
+    Authorization: `Bearer ${String(settings.apiKey || '').trim()}`
   };
 }
 
@@ -113,20 +138,23 @@ export function hasModel(settings) {
   return Boolean(settings.apiKey?.trim());
 }
 
-/** Async generator yielding text deltas. */
-export async function* streamChat({ settings, messages, signal, maxTokens = 500 }) {
-  if (!hasModel(settings)) throw new ApiError('No API key configured');
+function requestBody(settings, model, messages, extra) {
+  return JSON.stringify({
+    model,
+    messages,
+    temperature: 0.7,
+    ...extra
+  });
+}
 
+async function openStream({ settings, model, messages, signal, maxTokens }) {
   let response;
   try {
     response = await fetch(endpoint(settings), {
       method: 'POST',
       headers: headers(settings),
       signal,
-      body: JSON.stringify({
-        model: settings.apiModel?.trim() || DEFAULT_MODEL,
-        messages,
-        temperature: 0.7,
+      body: requestBody(settings, model, messages, {
         max_tokens: maxTokens,
         stream: true
       })
@@ -144,6 +172,10 @@ export async function* streamChat({ settings, messages, signal, maxTokens = 500 
     throw describeFailure(response.status, body);
   }
 
+  return response;
+}
+
+async function* readStream(response) {
   const type = response.headers.get('content-type') || '';
 
   if (!type.includes('event-stream') || !response.body) {
@@ -184,40 +216,106 @@ export async function* streamChat({ settings, messages, signal, maxTokens = 500 
   }
 }
 
-/** Quick round-trip to verify endpoint, key and model. */
+/** Async generator yielding text deltas. Falls back across models on rejection. */
+export async function* streamChat({ settings, messages, signal, maxTokens = 500, onModelFallback }) {
+  if (!hasModel(settings)) throw new ApiError('No API key configured');
+
+  const provider = providerForBase(settings.apiBase);
+  const candidates = modelCandidates(settings);
+  const rejected = [];
+  let lastError = null;
+  let response = null;
+
+  for (let index = 0; index < candidates.length; index += 1) {
+    const model = candidates[index];
+    try {
+      response = await openStream({ settings, model, messages, signal, maxTokens });
+      if (rejected.length && typeof onModelFallback === 'function') {
+        try {
+          onModelFallback({
+            provider,
+            from: rejected[0],
+            to: model,
+            rejected: [...rejected],
+            reason: lastError?.message || ''
+          });
+        } catch {
+          /* reporting a switch must never break the reply */
+        }
+      }
+      break;
+    } catch (error) {
+      if (error?.name === 'AbortError') throw error;
+      if (!isModelRejection(error)) throw error;
+      rejected.push(model);
+      lastError = error;
+      if (index === candidates.length - 1) {
+        throw new ApiError(
+          `Every model I tried was rejected (${rejected.join(', ')}). ${lastError.message}`,
+          { status: lastError.status, detail: lastError.detail }
+        );
+      }
+    }
+  }
+
+  if (!response) throw new ApiError('Could not reach the endpoint');
+  yield* readStream(response);
+}
+
+/** Quick round-trip to verify endpoint, key and model. Falls back like streamChat. */
 export async function testConnection(settings) {
   if (!hasModel(settings)) return { ok: false, message: 'Add an API key first.' };
+
+  const candidates = modelCandidates(settings);
+  const rejected = [];
+  let lastMessage = '';
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 20000);
 
   try {
-    const response = await fetch(endpoint(settings), {
-      method: 'POST',
-      headers: headers(settings),
-      signal: controller.signal,
-      body: JSON.stringify({
-        model: settings.apiModel?.trim() || DEFAULT_MODEL,
-        messages: [{ role: 'user', content: 'Reply with the single word: ready' }],
-        max_tokens: 12,
-        stream: false
-      })
-    });
+    for (let index = 0; index < candidates.length; index += 1) {
+      const model = candidates[index];
+      let response;
 
-    if (!response.ok) {
-      const body = await response.text().catch(() => '');
-      const error = describeFailure(response.status, body);
-      return { ok: false, message: error.message };
+      try {
+        response = await fetch(endpoint(settings), {
+          method: 'POST',
+          headers: headers(settings),
+          signal: controller.signal,
+          body: requestBody(
+            settings,
+            model,
+            [{ role: 'user', content: 'Reply with the single word: ready' }],
+            { max_tokens: 12, stream: false }
+          )
+        });
+      } catch (error) {
+        if (error?.name === 'AbortError') return { ok: false, message: 'Timed out after 20s.' };
+        return { ok: false, message: error?.message || 'Could not reach the endpoint.' };
+      }
+
+      if (!response.ok) {
+        const body = await response.text().catch(() => '');
+        const error = describeFailure(response.status, body);
+        lastMessage = error.message;
+        if (!isModelRejection(error)) return { ok: false, message: error.message };
+        rejected.push(model);
+        continue;
+      }
+
+      const data = await response.json().catch(() => null);
+      const used = String(data?.model || model).replace(/^models\//, '');
+      const switched = rejected.length
+        ? ` ${rejected.join(', ')} ${rejected.length === 1 ? 'was' : 'were'} rejected, so April switched to ${used}.`
+        : '';
+      return { ok: true, model: used, rejected: [...rejected], message: `Linked to ${used}.${switched}` };
     }
 
-    const data = await response.json().catch(() => null);
-    const model = data?.model || settings.apiModel;
-    return { ok: true, message: `Linked to ${model}.` };
-  } catch (error) {
-    if (error?.name === 'AbortError') return { ok: false, message: 'Timed out after 20s.' };
     return {
       ok: false,
-      message: error?.message || 'Could not reach the endpoint.'
+      rejected: [...rejected],
+      message: `Every model I tried was rejected (${rejected.join(', ')}). ${lastMessage}`
     };
   } finally {
     clearTimeout(timeout);

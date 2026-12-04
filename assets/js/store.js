@@ -1,5 +1,7 @@
 /* Local persistence for April. Everything stays on this device. */
 
+import { PROVIDERS, providerForBase } from './brain.js';
+
 const SETTINGS_KEY = 'april.settings.v1';
 const SESSION_KEY = 'april.session.v1';
 const FACTS_KEY = 'april.facts.v1';
@@ -22,6 +24,15 @@ export const DEFAULT_SETTINGS = {
   lang: 'en-US'
 };
 
+let migrationNotice = '';
+
+/** One-shot message explaining an automatic endpoint repair, for the chat. */
+export function takeMigrationNotice() {
+  const notice = migrationNotice;
+  migrationNotice = '';
+  return notice;
+}
+
 function read(key, fallback) {
   try {
     const raw = localStorage.getItem(key);
@@ -42,17 +53,66 @@ function write(key, value) {
   }
 }
 
+/**
+ * A Gemini key can never work against api.openai.com, so keep the key and the
+ * endpoint in step instead of failing later with an unexplained 401.
+ * Returns true when the settings were repaired.
+ */
+function normalizeBrain(settings) {
+  const base = String(settings.apiBase || '').trim();
+  const key = String(settings.apiKey || '').trim();
+  const model = String(settings.apiModel || '').trim();
+  const geminiKey = /^(AIza|AQ\.)/.test(key);
+  const openaiKey = /^sk-/.test(key);
+  const geminiModel = /^gemini/i.test(model);
+  const openaiBase = /^https?:\/\/api\.openai\.com/i.test(base);
+  const geminiBase = /generativelanguage\.googleapis\.com/i.test(base);
+
+  let changed = false;
+
+  const moveToGemini = (notice) => {
+    settings.apiBase = PROVIDERS.gemini.base;
+    settings.apiModel = geminiModel ? model : PROVIDERS.gemini.model;
+    migrationNotice = notice;
+    changed = true;
+  };
+
+  if (!base) {
+    moveToGemini('April is set to Google Gemini. Paste a Gemini key from Google AI Studio, then press Test connection.');
+  } else if (geminiBase && !/\/openai\/?$/.test(base)) {
+    // A native v1beta URL does not speak the chat-completions format.
+    settings.apiBase = PROVIDERS.gemini.base;
+    migrationNotice = 'Fixed the Gemini endpoint to the OpenAI-compatible URL April needs.';
+    changed = true;
+  } else if (openaiBase && !openaiKey && (geminiKey || geminiModel || !model)) {
+    moveToGemini(
+      geminiKey
+        ? 'Your key is a Google Gemini key, so April moved it off the OpenAI endpoint and onto Google Gemini. Your key was never sent to OpenAI.'
+        : 'April pointed your key at Google Gemini, which is the default brain.'
+    );
+  }
+
+  const provider = providerForBase(settings.apiBase);
+  if (settings.provider !== provider) {
+    settings.provider = provider;
+    changed = true;
+  }
+
+  if (!String(settings.apiModel || '').trim()) {
+    settings.apiModel = PROVIDERS[provider]?.model || PROVIDERS.gemini.model;
+    changed = true;
+  }
+
+  return changed;
+}
+
 export function loadSettings() {
   const stored = read(SETTINGS_KEY, {});
   const merged = { ...DEFAULT_SETTINGS, ...stored };
-  // Older installs kept the untouched OpenAI default; move them to the Gemini default.
-  if (!merged.provider && !String(merged.apiKey || '').trim()
-      && /^https?:\/\/api\.openai\.com\/v1\/?$/.test(String(merged.apiBase || ''))) {
-    merged.apiBase = DEFAULT_SETTINGS.apiBase;
-    merged.apiModel = DEFAULT_SETTINGS.apiModel;
-  }
+  const changed = normalizeBrain(merged);
   if (typeof merged.rate !== 'number' || !Number.isFinite(merged.rate)) merged.rate = 1;
   if (typeof merged.pitch !== 'number' || !Number.isFinite(merged.pitch)) merged.pitch = 1;
+  if (changed) write(SETTINGS_KEY, merged);
   return merged;
 }
 
