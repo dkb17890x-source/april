@@ -1,5 +1,6 @@
 name: Deploy April
 
+# Generates the PNG icons from tools/make_icons.py, then publishes the static site.
 on:
   push:
     branches: [main]
