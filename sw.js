@@ -1,5 +1,5 @@
 /* April — offline shell service worker */
-const VERSION = 'april-v2';
+const VERSION = 'april-v3';
 const SHELL = [
   './',
   './index.html',
