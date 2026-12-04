@@ -180,20 +180,31 @@
       <section class="group">
         <h3>Brain <span class="tag" id="brainTag">not linked</span></h3>
         <p class="group__help">
-          April thinks with any OpenAI-compatible chat API. The key stays in this browser —
-          it is never sent anywhere except the endpoint you enter.
+          April thinks with Gemini, or any other OpenAI-compatible chat API. The key stays in
+          this browser — it is never sent anywhere except the endpoint shown below.
         </p>
         <label class="field">
+          <span class="field__label">Provider</span>
+          <select id="apiProvider">
+            <option value="gemini">Google Gemini</option>
+            <option value="openai">OpenAI</option>
+            <option value="custom">Custom endpoint</option>
+          </select>
+          <span class="field__note" id="providerNote">
+            Get a Gemini key in <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>, then paste it below.
+          </span>
+        </label>
+        <label class="field">
           <span class="field__label">Endpoint base URL</span>
-          <input id="apiBase" type="url" inputmode="url" placeholder="https://api.openai.com/v1" spellcheck="false" />
+          <input id="apiBase" type="url" inputmode="url" placeholder="https://generativelanguage.googleapis.com/v1beta/openai" spellcheck="false" />
         </label>
         <label class="field">
           <span class="field__label">Model</span>
-          <input id="apiModel" type="text" placeholder="gpt-4o-mini" spellcheck="false" />
+          <input id="apiModel" type="text" placeholder="gemini-3.8-flash" spellcheck="false" />
         </label>
         <label class="field">
           <span class="field__label">API key</span>
-          <input id="apiKey" type="password" placeholder="sk-…" spellcheck="false" autocomplete="off" />
+          <input id="apiKey" type="password" placeholder="AIza…" spellcheck="false" autocomplete="off" />
           <span class="field__note">Stored locally in this browser only.</span>
         </label>
         <div class="row">
