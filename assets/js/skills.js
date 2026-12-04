@@ -199,21 +199,21 @@ const SKILLS = [
   {
     id: 'capabilities',
     match: (t) => /\b(what can you do|what are you capable of|your abilities|capabilities|^help$|how do i use you)\b/.test(t),
-    run: ({ settings }) => ({
+    run: (t, { settings }) => ({
       text: `Quite a lot, within reach. I can hold a conversation and explain things, set and fire timers, remember facts for you, do arithmetic, check the weather, roll dice, and open sites like YouTube or your calendar. ${settings.apiKey ? 'My model is linked, so questions are fair game.' : 'Link a model in settings and I can answer anything, not just commands.'}`
     })
   },
   {
     id: 'identity',
     match: (t) => /\b(who are you|what'?s your name|introduce yourself|what are you)\b/.test(t),
-    run: ({ settings }) => ({
+    run: (t, { settings }) => ({
       text: `I'm ${settings.name || 'April'} — a voice interface that lives in this browser. I listen, think with the model you link, and speak back. Nothing about you leaves this device.`
     })
   },
   {
     id: 'greeting',
     match: (t) => /^(hi|hii|hello|hey|yo|hiya|namaste|good (morning|afternoon|evening|night))\b[\s.!?]*$/.test(t),
-    run: ({ settings, facts }) => {
+    run: (t, { settings, facts }) => {
       const name = settings.userName?.trim();
       const hour = new Date().getHours();
       const period = hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening';
@@ -240,7 +240,7 @@ const SKILLS = [
   },
   {
     id: 'timer',
-    match: (t) => /\btimer\b/.test(t) || /\bremind me in\b/.test(t),
+    match: (t) => /\btimers?\b/.test(t) || /\bremind me in\b/.test(t),
     run: (t, { text, timers }) => {
       if (/\b(cancel|stop|clear|kill)\b/.test(t) && /\b(timer|timers)\b/.test(t)) {
         const id = t.match(/#?(\d+)/)?.[1];
@@ -440,7 +440,7 @@ const SKILLS = [
  * Try every on-device skill.
  * @returns {Promise<{text: string, action?: object, skill?: string}|null>}
  */
-export async function runSkill({ text, settings, facts }) {
+export async function runSkill({ text, settings, facts, timers = [] }) {
   const normalised = normalise(text);
   if (!normalised) return null;
 
@@ -454,7 +454,7 @@ export async function runSkill({ text, settings, facts }) {
     if (!matched) continue;
 
     try {
-      const result = await skill.run(normalised, { text, settings, facts });
+      const result = await skill.run(normalised, { text, settings, facts, timers });
       if (result && result.text) return { ...result, skill: skill.id };
     } catch {
       return null;
