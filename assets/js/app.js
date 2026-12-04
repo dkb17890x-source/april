@@ -3,7 +3,8 @@ import {
 } from './store.js';
 import { speaker, Listener, playCue } from './speech.js';
 import { runSkill } from './skills.js';
-import { streamChat, testConnection, buildSystemPrompt, hasModel, DEFAULT_MODEL } from './brain.js';
+import { streamChat, testConnection, buildSystemPrompt, hasModel, DEFAULT_MODEL, PROVIDERS, providerForBase } from './brain.js';
+import { runVoiceCheck, environmentIssues } from './diagnostics.js';
 
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -39,6 +40,8 @@ const els = {
   apiBase: $('apiBase'),
   apiModel: $('apiModel'),
   apiKey: $('apiKey'),
+  apiProvider: $('apiProvider'),
+  providerNote: $('providerNote'),
   testApi: $('testApi'),
   apiStatus: $('apiStatus'),
   brainTag: $('brainTag'),
@@ -57,7 +60,16 @@ const els = {
   memoryTag: $('memoryTag'),
   clearChat: $('clearChat'),
   clearMemory: $('clearMemory'),
-  versionText: $('versionText')
+  versionText: $('versionText'),
+  alertBar: $('alertBar'),
+  alertText: $('alertText'),
+  alertAction: $('alertAction'),
+  alertClose: $('alertClose'),
+  voiceCheckGroup: $('voiceCheckGroup'),
+  voiceCheckTag: $('voiceCheckTag'),
+  runVoiceCheck: $('runVoiceCheck'),
+  speakSample: $('speakSample'),
+  checksList: $('checksList')
 };
 
 const state = {
@@ -100,8 +112,18 @@ function formatMessage(text) {
 }
 
 function scrollToEnd() {
-  const el = els.transcript;
-  el.scrollTop = el.scrollHeight;
+  els.transcript.scrollTop = els.transcript.scrollHeight;
+}
+
+// One scroll per animation frame, never one per token.
+let scrollQueued = false;
+function scheduleScroll() {
+  if (scrollQueued) return;
+  scrollQueued = true;
+  requestAnimationFrame(() => {
+    scrollQueued = false;
+    els.transcript.scrollTop = els.transcript.scrollHeight;
+  });
 }
 
 function hideEmpty() {
@@ -241,6 +263,14 @@ function applySettings({ refreshVoices = false } = {}) {
   renderStats();
 }
 
+function syncProviderUI() {
+  const provider = providerForBase(state.settings.apiBase);
+  const preset = PROVIDERS[provider] || PROVIDERS.custom;
+  els.apiProvider.value = provider;
+  els.providerNote.innerHTML = preset.noteHtml;
+  els.apiKey.placeholder = preset.keyPlaceholder;
+}
+
 function syncSettingsUI() {
   const s = state.settings;
   els.setName.value = s.name || '';
@@ -249,6 +279,7 @@ function syncSettingsUI() {
   els.apiBase.value = s.apiBase || '';
   els.apiModel.value = s.apiModel || '';
   els.apiKey.value = s.apiKey || '';
+  syncProviderUI();
   els.setRate.value = String(s.rate);
   els.setPitch.value = String(s.pitch);
   els.setAutoSpeak.checked = Boolean(s.autoSpeak);
@@ -350,6 +381,15 @@ async function streamAnswer() {
   setMode('thinking');
 
   const bubble = addMessage('april', '', { pending: true });
+
+  // Stream into a single text node. Rebuilding the message HTML for every
+  // token is quadratic and was the main source of typing lag.
+  bubble.body.textContent = '';
+  const liveText = document.createTextNode('');
+  const streamingCaret = document.createElement('span');
+  streamingCaret.className = 'caret';
+  bubble.body.append(liveText, streamingCaret);
+
   const controller = new AbortController();
   state.abort = controller;
 
@@ -363,9 +403,14 @@ async function streamAnswer() {
     const sentence = /[.!?…](?=\s|$)/g;
     let match;
     while ((match = sentence.exec(speechBuffer)) !== null) cut = match.index + 1;
-    if (cut === -1 && speechBuffer.length > 180) cut = speechBuffer.lastIndexOf(' ');
+    // Speak sooner: full sentences when possible, otherwise the first clause.
+    if (cut === -1 && speechBuffer.length > 80) {
+      const comma = speechBuffer.lastIndexOf(',');
+      if (comma > 40) cut = comma + 1;
+      else if (speechBuffer.length > 160) cut = speechBuffer.lastIndexOf(' ');
+    }
     if (force) cut = speechBuffer.length;
-    if (cut < 12) return;
+    if (cut < 8) return;
     const chunk = speechBuffer.slice(0, cut).trim();
     speechBuffer = speechBuffer.slice(cut);
     if (chunk) speaker.speak(chunk);
@@ -379,9 +424,9 @@ async function streamAnswer() {
     })) {
       full += piece;
       speechBuffer += piece;
-      bubble.body.innerHTML = `${formatMessage(full)}<span class="caret"></span>`;
+      liveText.nodeValue = full;
       flushSpeech(false);
-      scrollToEnd();
+      scheduleScroll();
     }
   } catch (error) {
     if (error?.name === 'AbortError') {
@@ -740,6 +785,7 @@ function wireSettings() {
   els.apiBase.addEventListener('input', debounce((event) => {
     commit({ apiBase: event.target.value.trim() });
     els.apiStatus.textContent = '';
+    syncProviderUI();
   }));
 
   els.apiModel.addEventListener('input', debounce((event) => {
@@ -751,6 +797,23 @@ function wireSettings() {
     commit({ apiKey: event.target.value.trim() });
     els.apiStatus.textContent = '';
   }));
+
+  els.apiProvider.addEventListener('change', () => {
+    const provider = els.apiProvider.value;
+    const preset = PROVIDERS[provider] || PROVIDERS.custom;
+    const patch = { provider };
+
+    if (provider !== 'custom') {
+      patch.apiBase = preset.base;
+      patch.apiModel = preset.model;
+    }
+
+    commit(patch);
+    els.apiBase.value = state.settings.apiBase;
+    els.apiModel.value = state.settings.apiModel;
+    els.apiStatus.textContent = '';
+    syncProviderUI();
+  });
 
   els.testApi.addEventListener('click', async () => {
     els.testApi.disabled = true;
@@ -999,6 +1062,11 @@ function setupEvents() {
   window.addEventListener('unhandledrejection', (event) => {
     console.warn('April: unhandled', event.reason);
   });
+
+  // iOS keeps speech silent until an utterance happens inside a gesture.
+  const unlock = () => speaker.unlock();
+  window.addEventListener('pointerdown', unlock, { once: true });
+  window.addEventListener('keydown', unlock, { once: true });
 }
 
 function restoreSession() {
@@ -1021,15 +1089,188 @@ function describeSupport() {
   els.speechSupport.textContent = bits.join(' ');
 }
 
+/* ------------------------------------------------------------------ */
+/* Voice check                                                         */
+/* ------------------------------------------------------------------ */
+
+function renderChecks(results, summary) {
+  els.checksList.innerHTML = '';
+
+  results.forEach((row) => {
+    const li = document.createElement('li');
+    li.className = `check check--${row.status}`;
+
+    const dot = document.createElement('span');
+    dot.className = 'check__dot';
+
+    const body = document.createElement('div');
+    body.className = 'check__body';
+
+    const label = document.createElement('p');
+    label.className = 'check__label';
+    label.textContent = row.label;
+
+    const detail = document.createElement('p');
+    detail.className = 'check__detail';
+    detail.textContent = row.detail;
+
+    body.append(label, detail);
+
+    if (row.fix) {
+      const fix = document.createElement('p');
+      fix.className = 'check__fix';
+      fix.textContent = `Fix: ${row.fix}`;
+      body.append(fix);
+    }
+
+    li.append(dot, body);
+    els.checksList.append(li);
+  });
+
+  if (summary.fail > 0) {
+    els.voiceCheckTag.textContent = `${summary.fail} to fix`;
+    els.voiceCheckTag.dataset.on = 'false';
+  } else if (summary.warn > 0) {
+    els.voiceCheckTag.textContent = `${summary.warn} warning${summary.warn === 1 ? '' : 's'}`;
+    els.voiceCheckTag.dataset.on = 'true';
+  } else {
+    els.voiceCheckTag.textContent = 'all good';
+    els.voiceCheckTag.dataset.on = 'true';
+  }
+}
+
+/** Only the user knows whether sound actually reached their ears. */
+function appendHearingPrompt() {
+  const li = document.createElement('li');
+  li.className = 'check check--info';
+
+  const body = document.createElement('div');
+  body.className = 'check__body';
+
+  const label = document.createElement('p');
+  label.className = 'check__label';
+  label.textContent = 'Did you actually hear that?';
+
+  const detail = document.createElement('p');
+  detail.className = 'check__detail';
+  detail.textContent = 'The engine played the sentence — only you can confirm the speakers.';
+
+  const actions = document.createElement('div');
+  actions.className = 'check__actions';
+
+  const yes = document.createElement('button');
+  yes.type = 'button';
+  yes.className = 'btn btn--ghost';
+  yes.textContent = 'Yes, I heard it';
+
+  const no = document.createElement('button');
+  no.type = 'button';
+  no.className = 'btn btn--ghost';
+  no.textContent = 'No, silent';
+
+  actions.append(yes, no);
+  body.append(label, detail, actions);
+  li.append(body);
+  els.checksList.append(li);
+
+  yes.addEventListener('click', () => {
+    li.className = 'check check--pass';
+    label.textContent = 'Speakers confirmed';
+    detail.textContent = 'You heard April, so spoken replies work end to end on this device.';
+    actions.remove();
+    els.voiceCheckTag.textContent = 'voice ready';
+    els.voiceCheckTag.dataset.on = 'true';
+    toast('Voice check passed.');
+  });
+
+  no.addEventListener('click', () => {
+    li.className = 'check check--fail';
+    label.textContent = 'No sound reached you';
+    detail.textContent = 'The browser played audio, so the app is fine — the problem is output.';
+    actions.remove();
+    const fix = document.createElement('p');
+    fix.className = 'check__fix';
+    fix.textContent = 'Fix: raise system volume, check the output device (headphones vs speakers), unmute this tab, and on iPhone turn off Silent Mode.';
+    body.append(fix);
+  });
+}
+
+async function handleVoiceCheck() {
+  if (els.runVoiceCheck.disabled) return;
+
+  els.runVoiceCheck.disabled = true;
+  els.voiceCheckTag.textContent = 'running';
+  els.voiceCheckTag.dataset.on = 'false';
+
+  const working = document.createElement('li');
+  working.className = 'check check--info';
+  working.innerHTML = '<span class="check__dot"></span><div class="check__body"><p class="check__label">Testing microphone and speech…</p><p class="check__detail">Allow the microphone if your browser asks, and stay quiet for a moment.</p></div>';
+  els.checksList.innerHTML = '';
+  els.checksList.append(working);
+
+  // A live wake-word session would block the recognition probe.
+  interrupt();
+
+  try {
+    const { results, summary } = await runVoiceCheck({ settings: state.settings });
+    renderChecks(results, summary);
+    if (results.some((row) => row.id === 'tts-speak' && row.status !== 'fail')) {
+      appendHearingPrompt();
+    }
+  } catch (error) {
+    renderChecks(
+      [{ id: 'crash', status: 'fail', label: 'Voice check failed to run', detail: String(error?.message || error) }],
+      { pass: 0, warn: 0, fail: 1 }
+    );
+  } finally {
+    els.runVoiceCheck.disabled = false;
+    armWakeIfEnabled();
+  }
+}
+
+function openVoiceCheck() {
+  if (els.sheet.getAttribute('aria-hidden') === 'true') openSheet();
+  setTimeout(() => {
+    els.voiceCheckGroup?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, 320);
+}
+
+function wireVoiceCheck() {
+  els.runVoiceCheck.addEventListener('click', handleVoiceCheck);
+
+  els.speakSample.addEventListener('click', () => {
+    speaker.unlock();
+    speaker.speak(
+      `This is ${state.settings.name || 'April'}. If you can hear this, my voice works.`,
+      { interrupt: true }
+    );
+  });
+
+  els.alertAction.addEventListener('click', openVoiceCheck);
+  els.alertClose.addEventListener('click', () => { els.alertBar.hidden = true; });
+}
+
+function evaluateEnvironment() {
+  const issues = environmentIssues();
+  if (!issues.length) {
+    els.alertBar.hidden = true;
+    return;
+  }
+  els.alertText.textContent = issues.join(' ');
+  els.alertBar.hidden = false;
+}
+
 function init() {
   syncSettingsUI();
   describeSupport();
   setupEvents();
   wireSettings();
+  wireVoiceCheck();
   setupInstall();
   setupConnectivity();
   setupServiceWorker();
   restoreSession();
+  evaluateEnvironment();
 
   setMode('idle');
   els.statusText.textContent = 'All systems online';
