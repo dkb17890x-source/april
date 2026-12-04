@@ -1,8 +1,41 @@
 /* Model client. Works with any OpenAI-compatible /chat/completions endpoint,
    including streaming. The key never leaves this device except to that URL. */
 
-export const DEFAULT_BASE = 'https://api.openai.com/v1';
-export const DEFAULT_MODEL = 'gpt-4o-mini';
+export const PROVIDERS = {
+  gemini: {
+    label: 'Google Gemini',
+    base: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    model: 'gemini-3.8-flash',
+    keyPlaceholder: 'AIza…',
+    noteHtml: 'Get a Gemini key in <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>, then paste it below. gemini-3.8-flash is the fast default; gemini-3.5-flash-lite is cheaper.'
+  },
+  openai: {
+    label: 'OpenAI',
+    base: 'https://api.openai.com/v1',
+    model: 'gpt-4o-mini',
+    keyPlaceholder: 'sk-…',
+    noteHtml: 'A key from <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">platform.openai.com</a>.'
+  },
+  custom: {
+    label: 'Custom endpoint',
+    base: '',
+    model: '',
+    keyPlaceholder: 'your key',
+    noteHtml: 'Any service that speaks the OpenAI chat completions format.'
+  }
+};
+
+export const DEFAULT_BASE = PROVIDERS.gemini.base;
+export const DEFAULT_MODEL = PROVIDERS.gemini.model;
+
+/** Which preset an endpoint belongs to, for the settings picker. */
+export function providerForBase(base) {
+  const normalized = String(base || '').trim();
+  if (!normalized) return 'custom';
+  if (/generativelanguage\.googleapis\.com/.test(normalized)) return 'gemini';
+  if (/^https?:\/\/api\.openai\.com/.test(normalized)) return 'openai';
+  return 'custom';
+}
 
 export function buildSystemPrompt(settings, facts) {
   const name = settings.name?.trim() || 'April';

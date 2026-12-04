@@ -9,8 +9,9 @@ export const DEFAULT_SETTINGS = {
   name: 'April',
   userName: '',
   persona: '',
-  apiBase: 'https://api.openai.com/v1',
-  apiModel: 'gpt-4o-mini',
+  provider: 'gemini',
+  apiBase: 'https://generativelanguage.googleapis.com/v1beta/openai',
+  apiModel: 'gemini-3.8-flash',
   apiKey: '',
   voiceURI: '',
   rate: 1,
@@ -44,6 +45,12 @@ function write(key, value) {
 export function loadSettings() {
   const stored = read(SETTINGS_KEY, {});
   const merged = { ...DEFAULT_SETTINGS, ...stored };
+  // Older installs kept the untouched OpenAI default; move them to the Gemini default.
+  if (!merged.provider && !String(merged.apiKey || '').trim()
+      && /^https?:\/\/api\.openai\.com\/v1\/?$/.test(String(merged.apiBase || ''))) {
+    merged.apiBase = DEFAULT_SETTINGS.apiBase;
+    merged.apiModel = DEFAULT_SETTINGS.apiModel;
+  }
   if (typeof merged.rate !== 'number' || !Number.isFinite(merged.rate)) merged.rate = 1;
   if (typeof merged.pitch !== 'number' || !Number.isFinite(merged.pitch)) merged.pitch = 1;
   return merged;
