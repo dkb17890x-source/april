@@ -1338,3 +1338,58 @@ button { cursor: pointer; }
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+
+/* ============================================================
+   JARVIS detailing — the Iron Man HUD reference
+   Bracket corners on the panels, an etched tick ring around the
+   arc reactor, and a warm amber cue when April swaps models.
+   ============================================================ */
+
+.panel::after {
+  content: "";
+  position: absolute;
+  inset: 9px;
+  border-radius: calc(var(--radius) - 7px);
+  pointer-events: none;
+  --hud: rgba(95, 242, 255, 0.38);
+  background:
+    linear-gradient(var(--hud), var(--hud)) left top / 18px 1px no-repeat,
+    linear-gradient(var(--hud), var(--hud)) left top / 1px 18px no-repeat,
+    linear-gradient(var(--hud), var(--hud)) right top / 18px 1px no-repeat,
+    linear-gradient(var(--hud), var(--hud)) right top / 1px 18px no-repeat,
+    linear-gradient(var(--hud), var(--hud)) left bottom / 18px 1px no-repeat,
+    linear-gradient(var(--hud), var(--hud)) left bottom / 1px 18px no-repeat,
+    linear-gradient(var(--hud), var(--hud)) right bottom / 18px 1px no-repeat,
+    linear-gradient(var(--hud), var(--hud)) right bottom / 1px 18px no-repeat;
+}
+
+.orb__ticks {
+  position: absolute;
+  inset: -4%;
+  border-radius: 50%;
+  pointer-events: none;
+  background: repeating-conic-gradient(
+    from 0deg,
+    rgba(95, 242, 255, 0.5) 0deg 0.5deg,
+    transparent 0.5deg 5deg
+  );
+  -webkit-mask: radial-gradient(circle, transparent 61%, #000 62%, #000 67%, transparent 68%);
+  mask: radial-gradient(circle, transparent 61%, #000 62%, #000 67%, transparent 68%);
+  opacity: 0.5;
+  animation: spin 90s linear infinite;
+}
+
+.orb[data-state="listening"] .orb__ticks { opacity: 0.7; }
+.orb[data-state="thinking"] .orb__ticks { opacity: 0.8; animation-duration: 22s; }
+.orb[data-state="speaking"] .orb__ticks { opacity: 0.85; }
+.orb[data-state="error"] .orb__ticks { opacity: 0.3; }
+
+/* A model swap is useful news, so mark it in the transcript readout. */
+.msg--system[data-fallback="true"] {
+  border-color: rgba(255, 194, 102, 0.4);
+  color: var(--amber);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orb__ticks { animation: none; }
+}
