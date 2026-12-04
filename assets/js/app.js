@@ -1,5 +1,6 @@
 import {
-  loadSettings, saveSettings, loadSession, saveSession, loadFacts, saveFacts, clearAll
+  loadSettings, saveSettings, loadSession, saveSession, loadFacts, saveFacts, clearAll,
+  takeMigrationNotice
 } from './store.js';
 import { speaker, Listener, playCue } from './speech.js';
 import { runSkill } from './skills.js';
@@ -271,6 +272,46 @@ function syncProviderUI() {
   els.apiKey.placeholder = preset.keyPlaceholder;
 }
 
+/**
+ * A Gemini key must go to the Gemini endpoint (and an OpenAI key to OpenAI).
+ * When someone pastes a key that clearly belongs to the other service, move
+ * the endpoint with it instead of leaving them on an endpoint that 401s.
+ */
+function alignProviderToKey() {
+  const s = state.settings;
+  const key = String(s.apiKey || '').trim();
+  const base = String(s.apiBase || '').trim();
+  const onOpenAI = !base || /^https?:\/\/api\.openai\.com/i.test(base);
+
+  if (/^(AIza|AQ\.)/.test(key) && onOpenAI) {
+    commit({
+      provider: 'gemini',
+      apiBase: PROVIDERS.gemini.base,
+      apiModel: /^gemini/i.test(s.apiModel || '') ? s.apiModel : PROVIDERS.gemini.model
+    });
+    els.apiBase.value = state.settings.apiBase;
+    els.apiModel.value = state.settings.apiModel;
+    syncProviderUI();
+    toast('Gemini key detected — endpoint switched to Google Gemini.');
+    return true;
+  }
+
+  if (/^sk-/.test(key) && /generativelanguage\.googleapis\.com/i.test(base)) {
+    commit({
+      provider: 'openai',
+      apiBase: PROVIDERS.openai.base,
+      apiModel: /^gpt/i.test(s.apiModel || '') ? s.apiModel : PROVIDERS.openai.model
+    });
+    els.apiBase.value = state.settings.apiBase;
+    els.apiModel.value = state.settings.apiModel;
+    syncProviderUI();
+    toast('OpenAI key detected — endpoint switched to OpenAI.');
+    return true;
+  }
+
+  return false;
+}
+
 function syncSettingsUI() {
   const s = state.settings;
   els.setName.value = s.name || '';
@@ -393,6 +434,19 @@ async function streamAnswer() {
   const controller = new AbortController();
   state.abort = controller;
 
+  // The brain reports a model switch here; say so plainly in the transcript
+  // and keep the working model so the next reply starts with the good one.
+  const onModelFallback = ({ provider, from, to, rejected }) => {
+    const label = PROVIDERS[provider]?.label || 'The provider';
+    const tried = rejected?.length ? rejected.join(', ') : from;
+    commit({ apiModel: to });
+    els.apiModel.value = to;
+    const line = addMessage('system', `${label} rejected ${tried}. April switched to ${to}.`);
+    line.el.dataset.fallback = 'true';
+    renderStats();
+    toast(`Using ${to} instead.`);
+  };
+
   let full = '';
   let speechBuffer = '';
   let failed = null;
@@ -420,7 +474,8 @@ async function streamAnswer() {
     for await (const piece of streamChat({
       settings: state.settings,
       messages: buildMessages(),
-      signal: controller.signal
+      signal: controller.signal,
+      onModelFallback
     })) {
       full += piece;
       speechBuffer += piece;
@@ -796,6 +851,7 @@ function wireSettings() {
   els.apiKey.addEventListener('input', debounce((event) => {
     commit({ apiKey: event.target.value.trim() });
     els.apiStatus.textContent = '';
+    alignProviderToKey();
   }));
 
   els.apiProvider.addEventListener('change', () => {
@@ -820,6 +876,10 @@ function wireSettings() {
     els.apiStatus.dataset.tone = '';
     els.apiStatus.textContent = 'Testing…';
     const result = await testConnection(state.settings);
+    if (result.ok && result.model && result.model !== state.settings.apiModel) {
+      commit({ apiModel: result.model });
+      els.apiModel.value = result.model;
+    }
     els.apiStatus.dataset.tone = result.ok ? 'ok' : 'bad';
     els.apiStatus.textContent = result.message;
     els.testApi.disabled = false;
@@ -1270,6 +1330,13 @@ function init() {
   setupConnectivity();
   setupServiceWorker();
   restoreSession();
+
+  const repairNotice = takeMigrationNotice();
+  if (repairNotice) {
+    addMessage('system', repairNotice);
+    toast(repairNotice, 7000);
+  }
+
   evaluateEnvironment();
 
   setMode('idle');
