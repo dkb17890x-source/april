@@ -1329,3 +1329,12 @@ button { cursor: pointer; }
   .alertbar { flex-wrap: wrap; }
   .alertbar__text { flex-basis: 100%; order: 3; }
 }
+
+/* ---------------- links inside settings help text ---------------- */
+
+.field__note a,
+.group__help a {
+  color: var(--cyan);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
