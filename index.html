@@ -71,6 +71,7 @@
       <div class="orb__ring orb__ring--outer"></div>
       <div class="orb__ring orb__ring--mid"></div>
       <div class="orb__ring orb__ring--inner"></div>
+      <div class="orb__ticks"></div>
       <div class="orb__sweep"></div>
       <div class="orb__core"><span class="orb__glyph" id="orbGlyph">A</span></div>
     </div>
@@ -181,7 +182,8 @@
         <h3>Brain <span class="tag" id="brainTag">not linked</span></h3>
         <p class="group__help">
           April thinks with Gemini, or any other OpenAI-compatible chat API. The key stays in
-          this browser — it is never sent anywhere except the endpoint shown below.
+          this browser — it never leaves it except to the endpoint shown below, so a Gemini key
+          always goes to Google, never to OpenAI.
         </p>
         <label class="field">
           <span class="field__label">Provider</span>
@@ -201,6 +203,9 @@
         <label class="field">
           <span class="field__label">Model</span>
           <input id="apiModel" type="text" placeholder="gemini-3.8-flash" spellcheck="false" />
+          <span class="field__note" id="modelNote">
+            If this model is rejected, April falls back to the next working Gemini model and says which one it used.
+          </span>
         </label>
         <label class="field">
           <span class="field__label">API key</span>
