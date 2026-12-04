@@ -55,6 +55,15 @@
   </div>
 </header>
 
+<div class="alertbar" id="alertBar" hidden>
+  <span class="alertbar__icon" aria-hidden="true">!</span>
+  <p class="alertbar__text" id="alertText"></p>
+  <button class="btn btn--ghost" id="alertAction" type="button">Run voice check</button>
+  <button class="btn btn--ghost btn--icon" id="alertClose" type="button" aria-label="Dismiss">
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+  </button>
+</div>
+
 <main class="stage">
   <section class="panel panel--orb" aria-label="Voice status">
     <div class="orb" id="orb" data-state="idle">
@@ -87,7 +96,7 @@
       </div>
       <div class="stats__item">
         <dt>Memory</dt>
-        <dd id="statMemory">0</dd>
+        <dd id="memoryStat">0</dd>
       </div>
     </dl>
 
@@ -244,6 +253,16 @@
           </select>
         </label>
         <p class="group__help" id="speechSupport"></p>
+      </section>
+
+      <section class="group" id="voiceCheckGroup">
+        <h3>Voice check <span class="tag" id="voiceCheckTag">not run</span></h3>
+        <p class="group__help">Tests your microphone, your speech engine and your audio output, then tells you what to fix.</p>
+        <div class="row row--wrap">
+          <button class="btn btn--primary" id="runVoiceCheck" type="button">Run voice check</button>
+          <button class="btn btn--ghost" id="speakSample" type="button">Say something</button>
+        </div>
+        <ul class="checks" id="checksList" aria-live="polite"></ul>
       </section>
 
       <section class="group">

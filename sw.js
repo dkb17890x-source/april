@@ -1,5 +1,5 @@
 /* April — offline shell service worker */
-const VERSION = 'april-v1';
+const VERSION = 'april-v2';
 const SHELL = [
   './',
   './index.html',
@@ -9,6 +9,7 @@ const SHELL = [
   './assets/js/speech.js',
   './assets/js/skills.js',
   './assets/js/brain.js',
+  './assets/js/diagnostics.js',
   './manifest.webmanifest',
   './icons/favicon.svg',
   './icons/icon-192.png',

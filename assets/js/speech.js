@@ -20,6 +20,7 @@ class Speaker {
     this.onStart = null;
     this.onEnd = null;
     this._keepAlive = null;
+    this._unlocked = false;
 
     if (this.supported) {
       this.refresh();
@@ -62,6 +63,23 @@ class Speaker {
       if (hit) return hit;
     }
     return pool[0];
+  }
+
+  /**
+   * iOS and some Android browsers keep speech silent until an utterance is
+   * created inside a user gesture. Call this from the first tap/keypress.
+   */
+  unlock() {
+    if (!this.supported || this._unlocked) return;
+    this._unlocked = true;
+    try {
+      const primer = new SpeechSynthesisUtterance(' ');
+      primer.volume = 0;
+      synth.speak(primer);
+      if (synth.paused) synth.resume();
+    } catch {
+      /* nothing to unlock */
+    }
   }
 
   configure({ voiceURI, rate, pitch, lang } = {}) {
@@ -152,6 +170,7 @@ class Speaker {
 
     this._setSpeaking(true);
     try {
+      if (synth.paused) synth.resume();
       synth.speak(utterance);
     } catch {
       finish();
