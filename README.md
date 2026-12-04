@@ -64,12 +64,14 @@ Until a key is linked, April still does everything in the "no model" list above 
 
 ## Put it on GitHub Pages
 
-1. Create a repository (this project assumes the name `april`) and push these files to `main`.
-2. Repository **Settings → Pages → Build and deployment**.
-3. Source: **Deploy from a branch**, Branch: **main**, folder: **/ (root)**. Save.
-4. Wait for the first build; the site appears at `https://<your-username>.github.io/april/`.
+This repository deploys itself. `.github/workflows/pages.yml` regenerates the PNG icons and publishes the site on every push to `main`.
 
-Relative paths are used throughout, so the app works from a project subpath without changes. `.nojekyll` keeps GitHub from running Jekyll over the files.
+1. Push these files to `main`.
+2. Repository **Settings → Pages → Build and deployment**.
+3. Source: **GitHub Actions** (not "Deploy from a branch").
+4. The workflow runs on the next push, or start it from the **Actions** tab. The site appears at `https://<your-username>.github.io/april/`.
+
+The icons are generated during the build by `tools/make_icons.py` (pure Python standard library, no Pillow), so no binary files need to be committed. Relative paths are used throughout, so the app also works from a project subpath — no configuration needed.
 
 ## Install it on your devices
 
@@ -128,6 +130,7 @@ assets/js/skills.js         on-device commands
 assets/js/store.js          localStorage persistence
 icons/                      generated app icons
 tools/make_icons.py         icon generator
+.github/workflows/pages.yml icon generation + Pages deploy
 ```
 
 ## Browser support
